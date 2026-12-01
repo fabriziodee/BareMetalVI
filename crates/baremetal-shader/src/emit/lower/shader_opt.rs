@@ -9,6 +9,9 @@
 //!   as `VICTORY_QUAD_SWAP=1`): a quad permutation with a constant pattern that is the identity,
 //!   a broadcast or a swap across X, Y or the diagonal is one quad operation instead of four
 //!   `QuadReadLaneAt`s and four selects ([`Lower::quad_form_pick`]).
+//! - **256, paired wave64**: try the existing paired translation first for two measured
+//!   compute programs with many generated exchange barriers.
+//!
 //! - **8192, one wave in lockstep where it has fewer barriers** (#745, B3.3): a wave64 compute
 //!   group of one console wave that uses LDS and no atomic ([`lockstep_first`]) is translated
 //!   both in lockstep and as before, and lockstep's program is kept where it writes strictly
@@ -53,6 +56,42 @@ fn one_split_wave_with_lds(native: &NativeProgram, p: &Program) -> bool {
         && (33..=64).contains(&lanes)
         && cs.lds_bytes() != 0
         && !p.blocks.iter().flat_map(|b| &b.insts).any(super::atomic)
+}
+
+const PAIRED_HOT: u32 = 256;
+
+/// Limit the experiment to the two profiled native programs and their original workgroup shapes.
+/// Neither program declares LDS or uses a title barrier or atomic. The normal translation is
+/// still available when the paired retry refuses.
+pub(in crate::emit) fn prefer_paired_hot(native: &NativeProgram) -> bool {
+    if !on(PAIRED_HOT) || !native.wave64 {
+        return false;
+    }
+    let StageIo::Cs(cs) = &native.io else {
+        return false;
+    };
+    if cs.lds_bytes() != 0 || !matches!(cs.threads, [16, 16, 1] | [8, 16, 1]) {
+        return false;
+    }
+    let code = blake3::hash(&native.code);
+    let key = u64::from_be_bytes(code.as_bytes()[..8].try_into().expect("eight digest bytes"));
+    paired_target(cs.threads, key)
+}
+
+fn paired_target(threads: [u32; 3], code: u64) -> bool {
+    matches!(
+        (threads, code),
+        ([16, 16, 1], 0xa5f2_5507_93e1_80dc) | ([8, 16, 1], 0x989e_c34a_922d_8c78)
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn paired_target_requires_the_profiled_workgroup_shape() {
+    assert!(paired_target([16, 16, 1], 0xa5f2_5507_93e1_80dc));
+    assert!(paired_target([8, 16, 1], 0x989e_c34a_922d_8c78));
+    assert!(!paired_target([16, 8, 1], 0x989e_c34a_922d_8c78));
+    assert!(!paired_target([16, 16, 1], 0));
 }
 
 /// Whether `bit` of `BAREMETAL_SHADER_OPT` is set; the variable is read once.
