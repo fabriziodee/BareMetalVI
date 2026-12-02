@@ -14,7 +14,7 @@ pub enum Mode {
 
 pub fn mode() -> Mode {
     static MODE: OnceLock<Mode> = OnceLock::new();
-    *MODE.get_or_init(|| match crate::switches::FRAME_OVERLAP.var().as_deref() {
+    *MODE.get_or_init(|| match crate::switches::FRAME_GENERATION_OVERLAP.var().as_deref() {
         Ok("1") => Mode::On,
         Ok("check") => Mode::Check,
         _ => Mode::Off,
